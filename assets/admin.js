@@ -1695,7 +1695,174 @@ function renderStats() {
     out);
 }
 
-const VIEWS = { tablets: renderTablets, products: renderProducts, gallery: renderGallery, events: renderEvents, stats: renderStats, settings: renderSettings };
+// ---------------------------------------------------------------------------
+// Pestaña RENDER: captura en alta resolución de un modelo 3D (con o sin el logo detrás)
+// ---------------------------------------------------------------------------
+const RENDER_ASPECTS = { '16:9': 16 / 9, '4:3': 4 / 3, '3:2': 3 / 2, '1:1': 1, '4:5': 4 / 5, '3:4': 3 / 4, '9:16': 9 / 16 };
+const RENDER_MAX = 8192; // lado máximo en píxeles (límite práctico de WebGL)
+
+function renderRender() {
+  const models = state.media.filter((m) => m.kind === 'model' && m.status === 'ready');
+  const r = state.render || (state.render = { id: models[0]?.id ?? null, q: '', aspect: '16:9', width: 3840, logo: true, format: 'png' });
+  if (!models.some((m) => m.id === r.id)) r.id = models[0]?.id ?? null;
+  const productsOf = (m) => state.products.filter((p) => p.model_media_id === m.id).map((p) => p.short_name).filter(Boolean);
+  const head = h('div', { class: 'panel-head' }, h('h2', null, 'Render'),
+    h('span', { class: 'hint grow' }, 'Imagen en alta resolución de un modelo 3D: colócalo con el ratón o el dedo y descárgala.'));
+  if (!models.length) return h('section', { class: 'panel' }, head, h('div', { class: 'card' }, h('p', { class: 'hint' }, 'No hay modelos 3D listos. Súbelos en la Galería.')));
+
+  // Buscador de modelos (por nombre del modelo o de los productos que lo usan)
+  const list = h('div', { class: 'render-list', role: 'listbox', 'aria-label': 'Modelos 3D' });
+  const fillList = () => {
+    const q = r.q.trim().toLowerCase();
+    const found = models.filter((m) => !q || (m.name + ' ' + productsOf(m).join(' ')).toLowerCase().includes(q));
+    list.replaceChildren(...(found.length ? found.map((m) => {
+      const prods = productsOf(m);
+      return h('button', { type: 'button', role: 'option', class: m.id === r.id ? 'is-on' : null, 'aria-selected': m.id === r.id ? 'true' : 'false',
+        onclick: () => { r.id = m.id; render(); } },
+        h('strong', null, m.name), prods.length ? h('small', null, prods.join(', ')) : null);
+    }) : [h('p', { class: 'hint' }, 'Ningún modelo coincide.')]));
+  };
+  fillList();
+  const search = h('input', { type: 'search', placeholder: 'Buscar modelo o producto…', value: r.q, 'aria-label': 'Buscar modelo 3D',
+    oninput: (e) => { r.q = e.target.value; fillList(); } });
+  const model = models.find((m) => m.id === r.id);
+  const s = { ...model.settings };
+
+  // Visor: quieto (sin giro automático), se mueve y se acerca a mano
+  const mv = h('model-viewer', { src: model.url, alt: model.name, 'camera-controls': true, 'interaction-prompt': 'none',
+    'environment-image': 'neutral', loading: 'eager' });
+  modelViewerAttrs(mv, s);
+  const ratio = () => RENDER_ASPECTS[r.aspect] || 16 / 9;
+  const stage = h('div', { class: 'render-stage' + (r.logo ? '' : ' no-logo'),
+    style: { '--logo': `url("${state.settings.logo_url}")`, '--logo-opacity': String((state.settings.logo_opacity || 13) / 100), '--ratio': String(ratio()) } }, mv);
+  stage.style.aspectRatio = r.aspect.replace(':', ' / ');
+
+  // Resolución (respeta la relación de aspecto del visor)
+  const wIn = h('input', { type: 'number', min: 200, max: RENDER_MAX, step: 1, value: r.width, 'aria-label': 'Ancho en píxeles' });
+  const hIn = h('input', { type: 'number', min: 200, max: RENDER_MAX, step: 1, 'aria-label': 'Alto en píxeles' });
+  const info = h('span', { class: 'hint' });
+  const sync = (from) => {
+    if (from === 'h') r.width = Math.round((parseInt(hIn.value, 10) || 0) * ratio());
+    else r.width = parseInt(wIn.value, 10) || 0;
+    const H = Math.round(r.width / ratio());
+    if (from !== 'w') wIn.value = r.width;
+    if (from !== 'h') hIn.value = H;
+    info.textContent = `${(r.width * H / 1e6).toFixed(1)} megapíxeles`;
+  };
+  wIn.oninput = () => sync('w');
+  hIn.oninput = () => sync('h');
+  sync();
+
+  const download = async (e) => {
+    const W = r.width, H = Math.round(W / ratio());
+    if (W < 200 || H < 200 || W > RENDER_MAX || H > RENDER_MAX) { toast(`Cada lado debe medir entre 200 y ${RENDER_MAX} píxeles.`, 'error'); return; }
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    toast('Generando la imagen…', 'info', 0);
+    try {
+      const blob = await captureRender(mv, model, s, W, H, r.logo, r.format);
+      const name = (model.name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'modelo')
+        + `-${W}x${H}.${r.format === 'jpg' ? 'jpg' : 'png'}`;
+      const a = h('a', { href: URL.createObjectURL(blob), download: name });
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      toast('Imagen descargada: ' + name, 'ok');
+    } catch (err) {
+      toast('No se pudo generar la imagen: ' + (err?.message || err), 'error', 9000);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  return h('section', { class: 'panel' }, head,
+    h('div', { class: 'card render-pick' },
+      search, list,
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.logo, onchange: (e) => { r.logo = e.target.checked; stage.classList.toggle('no-logo', !r.logo); } }),
+        ' Logo detrás del modelo')),
+    h('div', { class: 'card' },
+      h('h3', null, model.name),
+      stage,
+      h('div', { class: 'row render-tools' },
+        h('label', { class: 'field' }, h('span', null, 'Formato de imagen'),
+          h('select', { onchange: (e) => { r.aspect = e.target.value; render(); } },
+            Object.keys(RENDER_ASPECTS).map((k) => h('option', { value: k, selected: k === r.aspect }, k)))),
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: () => render() }, '↺ Volver a la vista inicial')),
+      h('p', { class: 'hint' }, 'Arrastra para girar, rueda o pellizco para acercar, botón derecho o dos dedos para desplazar.')),
+    h('div', { class: 'card' },
+      h('h3', null, 'Descargar'),
+      h('div', { class: 'row render-size' },
+        h('label', { class: 'field' }, h('span', null, 'Ancho (px)'), wIn),
+        h('span', { class: 'render-x' }, '×'),
+        h('label', { class: 'field' }, h('span', null, 'Alto (px)'), hIn),
+        h('label', { class: 'field' }, h('span', null, 'Tipo'),
+          h('select', { onchange: (e) => { r.format = e.target.value; } },
+            h('option', { value: 'png', selected: r.format === 'png' }, 'PNG (sin pérdida)'),
+            h('option', { value: 'jpg', selected: r.format === 'jpg' }, 'JPG (más ligero)')))),
+      info,
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: download }, '⬇ Descargar imagen'))));
+}
+
+/**
+ * Renderiza el modelo con la misma cámara que el visor, a W×H píxeles reales, en un visor
+ * auxiliar del tamaño exacto (invisible), y lo compone sobre fondo blanco con el logo detrás.
+ */
+async function captureRender(mv, model, s, W, H, withLogo, format) {
+  const MV = customElements.get('model-viewer');
+  const prevScale = MV.minimumRenderScale;
+  MV.minimumRenderScale = 1; // sin bajar la resolución por rendimiento
+  const dpr = window.devicePixelRatio || 1;
+  const orbit = mv.getCameraOrbit();
+  const target = mv.getCameraTarget();
+  const fov = mv.getFieldOfView();
+  const mv2 = h('model-viewer', { src: model.url, alt: '', 'environment-image': 'neutral', 'interaction-prompt': 'none', loading: 'eager' });
+  for (const a of ['orientation', 'exposure', 'shadow-intensity']) if (mv.hasAttribute(a)) mv2.setAttribute(a, mv.getAttribute(a));
+  mv2.setAttribute('camera-orbit', `${orbit.theta}rad ${orbit.phi}rad ${orbit.radius}m`);
+  mv2.setAttribute('camera-target', `${target.x}m ${target.y}m ${target.z}m`);
+  mv2.setAttribute('field-of-view', `${fov}deg`);
+  // En pantalla (si no, el visor no dibuja) pero invisible y sin recibir clics.
+  const holder = h('div', { class: 'render-offscreen', style: { width: W / dpr + 'px', height: H / dpr + 'px' } }, mv2);
+  document.body.append(holder);
+  try {
+    await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('el modelo tarda demasiado en cargar')), 60000);
+      mv2.addEventListener('load', () => { clearTimeout(t); res(); }, { once: true });
+      mv2.addEventListener('error', () => { clearTimeout(t); rej(new Error('no se pudo cargar el modelo')); }, { once: true });
+    });
+    mv2.jumpCameraToGoal();
+    await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    await new Promise((res) => setTimeout(res, 400));
+    const shot = await createImageBitmap(await mv2.toBlob({ mimeType: 'image/png' }));
+    // El navegador puede no llegar al tamaño pedido (memoria de la tarjeta gráfica): no estirar a otra proporción.
+    if (Math.abs(shot.width / shot.height - W / H) > 0.02) throw new Error(`el navegador sólo ha podido dibujar ${shot.width}×${shot.height} px; prueba con una resolución menor`);
+
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, W, H);
+    if (withLogo) {
+      // Igual que en los tablets: logo centrado y contenido en el 80 % × 84 % central, con su claridad.
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('no se pudo cargar el logo')); i.src = state.settings.logo_url; });
+      const bw = W * 0.8, bh = H * 0.84;
+      const iw = img.naturalWidth || 1, ih = img.naturalHeight || 1;
+      const k = Math.min(bw / iw, bh / ih);
+      g.globalAlpha = (state.settings.logo_opacity || 13) / 100;
+      g.drawImage(img, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k);
+      g.globalAlpha = 1;
+    }
+    // Desplazamiento del modelo configurado en la Galería (igual que en el visor)
+    g.drawImage(shot, (s.offset_x || 0) / 100 * W, -(s.offset_y || 0) / 100 * H, W, H);
+    return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('imagen demasiado grande para el navegador'))),
+      format === 'jpg' ? 'image/jpeg' : 'image/png', 0.95));
+  } finally {
+    holder.remove();
+    MV.minimumRenderScale = prevScale;
+  }
+}
+
+const VIEWS = { tablets: renderTablets, products: renderProducts, gallery: renderGallery, events: renderEvents, render: renderRender, stats: renderStats, settings: renderSettings };
 
 /** Eventos debajo de "Tablets" en la barra lateral: el elegido es el que se edita. */
 function renderEventNav() {
