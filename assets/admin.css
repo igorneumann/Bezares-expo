@@ -418,3 +418,16 @@ body.auth { min-height: 100vh; display: grid; place-items: center; padding: 16px
   .render-stage { max-width: calc(60vh * var(--ratio, 1.78)); }
   .render-list { max-height: 300px; }
 }
+/* Render: subida (botón junto al buscador y arrastrar al visor) */
+.render-searchrow { display: flex; gap: 8px; align-items: center; }
+.render-searchrow input[type=search] { flex: 1; min-width: 0; }
+.render-stage-wrap { position: relative; }
+.render-drop { display: none; position: absolute; inset: 0; z-index: 3; border: 2px dashed #00567d; border-radius: 10px; background: rgba(230, 241, 247, .92); color: #00567d; flex-direction: column; align-items: center; justify-content: center; gap: 4px; pointer-events: none; }
+.render-drop small { color: var(--muted); }
+.is-drop .render-drop { display: flex; }
+.render-empty { position: relative; min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+.render-item.is-uploading { padding: 8px 10px; border-style: dashed; border-color: #00567d; background: #f3f8fb; }
+.render-item.is-uploading > div { min-width: 0; flex: 1; }
+.render-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.render-bar i { display: block; width: 35%; height: 100%; background: #00567d; animation: render-bar 1.2s ease-in-out infinite; }
+@keyframes render-bar { from { transform: translateX(-100%); } to { transform: translateX(300%); } }

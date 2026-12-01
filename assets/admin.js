@@ -1709,7 +1709,58 @@ function renderRender() {
   const productsOf = (m) => state.products.filter((p) => p.model_media_id === m.id).map((p) => p.short_name).filter(Boolean);
   const head = h('div', { class: 'panel-head' }, h('h2', null, 'Render'),
     h('span', { class: 'hint grow' }, 'Imagen en alta resolución de un modelo 3D. En modo limpieza, marca los modelos que sobran y elimínalos.'));
-  if (!allModels.length) return h('section', { class: 'panel' }, head, h('div', { class: 'card' }, h('p', { class: 'hint' }, 'No hay modelos 3D listos. Súbelos en la Galería.')));
+
+  // --- Subida de modelos: botón junto al buscador y arrastrar ficheros sobre el visor
+  const exts = ACCEPT.model.split(',');
+  const uploadModels = async (files) => {
+    const ok = files.filter((f) => exts.some((x) => f.name.toLowerCase().endsWith(x)));
+    if (!ok.length) { toast('Eso no es un modelo 3D. Formatos: GLB, GLTF, OBJ, STEP y STL (con sus .bin, .mtl y texturas).', 'error', 8000); return; }
+    if (r.uploading) { toast('Espera a que termine la subida en curso.', 'info'); return; }
+    r.uploading = ok.filter((f) => /\.(glb|gltf|obj|stp|step|stl)$/i.test(f.name)).map((f) => f.name).join(', ') || ok[0].name;
+    render();
+    try {
+      const added = await uploadFiles(ok, 'model');
+      // Abrir en el visor el último que haya quedado listo (los STEP se convierten antes a GLB)
+      const ready = added.map((m) => state.media.find((x) => x.id === m.id) || m).filter((m) => m.status === 'ready');
+      if (ready.length) { r.id = ready[ready.length - 1].id; r.q = ''; r.unused = false; }
+    } finally {
+      r.uploading = null;
+      if (state.tab === 'render') render();
+    }
+  };
+  const fileIn = h('input', { type: 'file', accept: ACCEPT.model, multiple: true, hidden: true, onchange: (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (files.length) uploadModels(files);
+  } });
+  const uploadBtn = h('button', { type: 'button', class: 'btn btn-sm', disabled: !!r.uploading, onclick: () => fileIn.click(),
+    title: 'Subir modelos 3D (también puedes arrastrarlos al visor). Un .gltf u .obj se elige junto con sus .bin, .mtl y texturas.' }, '⬆ Subir');
+  const dropOverlay = h('div', { class: 'render-drop', 'aria-hidden': 'true' },
+    h('strong', null, '⬆ Suelta para subir'), h('small', null, 'GLB, GLTF, OBJ, STEP o STL'));
+  // Arrastrar ficheros a cualquier parte de la pestaña: el visor muestra la zona para soltar.
+  const dropTarget = (el, onClass) => {
+    let depth = 0;
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    el.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; onClass.classList.add('is-drop'); });
+    el.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    el.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; onClass.classList.remove('is-drop'); } });
+    el.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      onClass.classList.remove('is-drop');
+      uploadModels([...e.dataTransfer.files]);
+    });
+  };
+
+  if (!allModels.length) {
+    const empty = h('div', { class: 'card render-empty' }, dropOverlay,
+      h('p', null, r.uploading ? `Subiendo ${r.uploading}…` : 'Todavía no hay modelos 3D listos.'),
+      h('p', { class: 'hint' }, 'Arrastra aquí un modelo (GLB, GLTF, OBJ, STEP o STL) o pulsa el botón.'),
+      h('div', null, uploadBtn, fileIn));
+    dropTarget(empty, empty);
+    return h('section', { class: 'panel' }, head, empty);
+  }
 
   const model = allModels.find((m) => m.id === r.id);
   const s = { ...model.settings };
@@ -1727,7 +1778,7 @@ function renderRender() {
     h('div', { class: 'render-title' },
       h('div', null, h('strong', null, model.name), prods.length ? h('small', null, ' · ' + prods.join(', ')) : h('small', null, ' · sin productos')),
       h('button', { type: 'button', class: 'btn btn-sm btn-ghost', title: 'Volver a la vista inicial', onclick: () => render() }, '↺ Vista inicial')),
-    h('div', { class: 'render-stage-wrap' }, stage),
+    h('div', { class: 'render-stage-wrap' }, stage, dropOverlay),
     h('p', { class: 'hint' }, 'Arrastra para girar, rueda o pellizco para acercar, botón derecho o dos dedos para desplazar.'));
 
   // --- Lista con buscador y modo limpieza (derecha, arriba)
@@ -1746,7 +1797,9 @@ function renderRender() {
   };
   const fillList = () => {
     const found = visible();
-    list.replaceChildren(...(found.length ? found.map((m) => {
+    const upRow = r.uploading ? h('div', { class: 'render-item is-uploading' },
+      h('div', null, h('strong', null, 'Subiendo: ' + r.uploading), h('small', null, 'El progreso aparece abajo; al terminar se abre en el visor.'), h('div', { class: 'render-bar' }, h('i')))) : null;
+    list.replaceChildren(...(upRow ? [upRow] : []), ...(found.length ? found.map((m) => {
       const pr = productsOf(m);
       const on = m.id === r.id;
       return h('div', { class: 'render-item' + (on ? ' is-on' : '') + (r.sel.has(m.id) ? ' is-marked' : ''), role: 'option', 'aria-selected': on ? 'true' : 'false' },
@@ -1769,8 +1822,10 @@ function renderRender() {
     refreshSel();
   } }, 'Marcar todos');
   const listCard = h('div', { class: 'card render-pick' + (r.clean ? ' is-clean' : '') },
-    h('input', { type: 'search', placeholder: 'Buscar modelo o producto…', value: r.q, 'aria-label': 'Buscar modelo 3D',
-      oninput: (e) => { r.q = e.target.value; fillList(); } }),
+    h('div', { class: 'render-searchrow' },
+      h('input', { type: 'search', placeholder: 'Buscar modelo o producto…', value: r.q, 'aria-label': 'Buscar modelo 3D',
+        oninput: (e) => { r.q = e.target.value; fillList(); } }),
+      uploadBtn, fileIn),
     h('div', { class: 'render-filters' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: r.unused, onchange: (e) => { r.unused = e.target.checked; fillList(); } }), ' Sin productos'),
       h('label', { class: 'switch', title: 'Muestra casillas para marcar y eliminar varios modelos' },
@@ -1829,8 +1884,9 @@ function renderRender() {
     info,
     h('button', { type: 'button', class: 'btn btn-primary render-dl', onclick: download }, '⬇ Descargar imagen'));
 
-  return h('section', { class: 'panel render-panel' }, head,
-    h('div', { class: 'render-layout' }, viewCol, h('div', { class: 'render-side' }, listCard, imageCard)));
+  const layout = h('div', { class: 'render-layout' }, viewCol, h('div', { class: 'render-side' }, listCard, imageCard));
+  dropTarget(layout, viewCol);
+  return h('section', { class: 'panel render-panel' }, head, layout);
 }
 
 /**
