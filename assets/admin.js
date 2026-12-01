@@ -947,13 +947,27 @@ function mediaUsedBy(id) {
   return state.products.filter((p) => p.photo_media_id === id || p.model_media_id === id).map((p) => p.short_name);
 }
 
+/** Aviso destacado al eliminar medios que usa algún producto (null si ninguno se usa). */
+function usageWarning(ids) {
+  const used = ids.map((id) => ({ m: mediaById(id), prods: mediaUsedBy(id) })).filter((u) => u.m && u.prods.length);
+  if (!used.length) return null;
+  const models = used.filter((u) => u.m.kind === 'model').length;
+  const what = models === used.length ? (used.length === 1 ? 'Este modelo 3D se usa' : `${used.length} de estos modelos 3D se usan`)
+    : (used.length === 1 ? 'Este elemento se usa' : `${used.length} de estos elementos se usan`);
+  return h('div', { class: 'usage-warn', role: 'alert' },
+    h('strong', null, `⚠ ${what} en productos`),
+    h('ul', null, used.slice(0, 12).map((u) => h('li', null, h('b', null, u.m.name), ' → ', u.prods.join(', ')))),
+    used.length > 12 ? h('p', null, `…y ${used.length - 12} más.`) : null,
+    h('p', null, models ? 'Si continúas, esos productos se quedarán sin 3D (mostrarán su foto, si la tienen) hasta que les asignes otro modelo.'
+      : 'Si continúas, se quitarán de esos productos.'));
+}
+
 function deleteMany(ids) {
   if (!ids.length) return;
-  const used = ids.filter((id) => mediaUsedBy(id).length);
   let mode = null;
   openModal(h('div', { class: 'confirm' },
-    h('p', null, `¿Quitar ${ids.length} elemento(s) de la galería?`
-      + (used.length ? ` ${used.length} se usan en productos y se quitarán de ellos.` : '')),
+    h('p', null, `¿Quitar ${ids.length} elemento(s) de la galería?`),
+    usageWarning(ids),
     h('div', { class: 'row-end' },
       h('button', { class: 'btn', onclick: () => closeModal() }, 'Cancelar'),
       h('button', { class: 'btn', onclick: () => { mode = 'db'; closeModal(); } }, 'Quitar (mantener ficheros)'),
@@ -1001,7 +1015,8 @@ function mediaCard(m) {
         const content = h('div', { class: 'confirm' });
         let mode = null;
         content.append(
-          h('p', null, `¿Quitar "${m.name}" de la galería?` + (usedBy.length ? ` Se usa en: ${usedBy.join(', ')}.` : '')),
+          h('p', null, `¿Quitar "${m.name}" de la galería?`),
+          usageWarning([m.id]),
           h('div', { class: 'row-end' },
             h('button', { class: 'btn', onclick: () => closeModal() }, 'Cancelar'),
             h('button', { class: 'btn', onclick: () => { mode = 'db'; closeModal(); } }, 'Quitar (mantener fichero)'),

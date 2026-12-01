@@ -431,3 +431,7 @@ body.auth { min-height: 100vh; display: grid; place-items: center; padding: 16px
 .render-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 6px; }
 .render-bar i { display: block; width: 35%; height: 100%; background: #00567d; animation: render-bar 1.2s ease-in-out infinite; }
 @keyframes render-bar { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+/* Aviso al eliminar medios que usa algún producto */
+.usage-warn { margin: 10px 0 14px; padding: 10px 14px; border: 1px solid #f0a020; border-left-width: 4px; border-radius: 0; background: #fff6e5; color: #6b3d00; font-size: .92rem; }
+.usage-warn ul { margin: 6px 0; padding-left: 18px; }
+.usage-warn p { margin: 4px 0 0; }
